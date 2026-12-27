@@ -86,7 +86,7 @@ window.WEDDING = {
 
   /* ---------- Blessings shown before the 3 days (Celebrations page) ---------- */
   mangal: {
-    shloka: ["Mangalam Bhagwan Vishnuh, Mangalam Garudadhwajah,", "Mangalam Pundarikakshah, Mangalaya Tano Harih."],
+    shloka: ["मङ्गलम् भगवान विष्णुः, मङ्गलम् गरुडध्वजः ।", "मङ्गलम् पुण्डरीकाक्षः, मङ्गलाय तनो हरिः ॥"],
     message: [
       "A wedding in our home is a festival of togetherness — every ritual carries the prayers of our elders and the love of our family.",
       "Come for the rituals, stay for the rang, and leave with memories for a lifetime."
