@@ -14,6 +14,7 @@ $$('[data-g]').forEach(el => el.textContent = G.name);
 $$('[data-b]').forEach(el => el.textContent = B.name);
 $$('[data-gi]').forEach(el => el.textContent = G.name[0]);
 $$('[data-bi]').forEach(el => el.textContent = B.name[0]);
+$$('.nm-split').forEach(el => { el.innerHTML = [...el.textContent].map((ch, i) => `<span class="ch" style="--i:${i}">${esc(ch)}</span>`).join(''); });
 const guest = new URLSearchParams(location.search).get('to');
 if (guest) $('#guestName').textContent = 'Dear ' + guest.slice(0, 50);
 
@@ -112,6 +113,7 @@ navLinks.forEach(a => a.addEventListener('click', () => { nav.classList.remove('
 document.addEventListener('click', e => { if (!nav.contains(e.target)) nav.classList.remove('open'); });
 
 const layers = $$('#names .layer'), names = $('#names'), hint = $('#scrollHint');
+const nmDots = $$('.nm-dots i'), nmArch = $('.nm-arch');
 let busy = false;
 function onScroll(){
   const vh = innerHeight;
@@ -121,6 +123,8 @@ function onScroll(){
   const cut = [0.30, 0.63];                            // where screen 2 and screen 3 start (screen 3 holds longer)
   const step = prog < cut[0] ? 0 : prog < cut[1] ? 1 : 2;
   layers.forEach((l, i) => { l.classList.toggle('active', i === step); l.classList.toggle('past', i < step); });
+  nmDots.forEach((d, i) => d.classList.toggle('on', i === step));
+  if (nmArch) nmArch.style.setProperty('--as', (0.94 + prog * 0.08).toFixed(3));
   // scroll hint: once the guest reaches the end, hide it for the rest of the visit
   if (!document.body.classList.contains('locked') && scrollY + vh > document.documentElement.scrollHeight - 160) hint.classList.add('off');
   let cur = 0; secs.forEach((s, i) => { if (s && s.getBoundingClientRect().top < vh * .35) cur = i; });
@@ -144,23 +148,48 @@ function draw(){
 size(); addEventListener('resize', size);
 if (!matchMedia('(prefers-reduced-motion: reduce)').matches) draw();
 
-/* ---------- music ---------- */
+/* ---------- music ----------
+   v10.1 fix: music PAUSES when the guest leaves (switches app/tab or locks the phone)
+   and RESUMES from the same second when they come back. If the guest switched it
+   off with the ♪ button, it stays off. Position is also remembered for 30 minutes
+   if the page is closed and reopened.                                              */
 const audio = $('#song'), mb = $('#music'); let synth = null, useSynth = false, playing = false;
+let userMuted = false, pausedByLeave = false;
+const POS_KEY = 'wedSongPos';
 audio.src = C.music || ''; audio.addEventListener('error', () => useSynth = true);
+audio.addEventListener('loadedmetadata', () => {
+  try { const s = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
+    if (s && Date.now() - s.at < 30 * 60 * 1000 && s.t > 0 && s.t < audio.duration) audio.currentTime = s.t; } catch(e){}
+}, {once:true});
+const savePos = () => { try { if (!useSynth && audio.currentTime > 0) localStorage.setItem(POS_KEY, JSON.stringify({t: audio.currentTime, at: Date.now()})); } catch(e){} };
 function startSynth(){
   const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
   const ac = new AC(), out = ac.createGain(); out.gain.value = .15; out.connect(ac.destination);
   const notes = [261.6, 293.7, 329.6, 370, 392, 440, 493.9, 523.3], tune = [4,5,6,7,6,5,4,2,3,4,2,1,0,1,2,4,5,4,2,1,0,-1,0,0];
   [130.8, 196].forEach(f => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; g.gain.value = .1; o.connect(g).connect(out); o.start(); });
-  let i = 0; setInterval(() => { const k = tune[i++ % tune.length]; if (k < 0) return;
+  let i = 0; setInterval(() => { if (ac.state !== 'running') return; const k = tune[i++ % tune.length]; if (k < 0) return;
     const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime; o.type = 'triangle'; o.frequency.value = notes[k];
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.45, t + .05); g.gain.exponentialRampToValueAtTime(.001, t + 1.4); o.connect(g).connect(out); o.start(t); o.stop(t + 1.5); }, 520);
   synth = {ac};
 }
-function play(){ if (useSynth){ if (!synth) startSynth(); else synth.ac.resume(); } else audio.play().catch(() => { useSynth = true; play(); }); playing = true; mb.classList.add('playing'); mb.classList.remove('muted'); }
-function pause(){ if (synth) synth.ac.suspend(); audio.pause(); playing = false; mb.classList.remove('playing'); mb.classList.add('muted'); }
-mb.addEventListener('click', () => playing ? pause() : play());
-
+function setOn(){ playing = true; mb.classList.add('playing'); mb.classList.remove('muted'); }
+function setOff(){ playing = false; mb.classList.remove('playing'); mb.classList.add('muted'); }
+function play(){
+  if (useSynth){ if (!synth) startSynth(); else synth.ac.resume(); setOn(); return; }
+  audio.play().then(setOn).catch(err => {
+    if (err && err.name === 'NotAllowedError'){            // phone blocked auto-resume → resume on next tap
+      setOff(); document.addEventListener('pointerdown', () => { if (!userMuted) play(); }, {once:true});
+    } else { useSynth = true; play(); }                     // file missing/broken → built-in tune
+  });
+}
+function pause(){ if (synth) synth.ac.suspend(); audio.pause(); savePos(); setOff(); }
+mb.addEventListener('click', () => { if (playing){ userMuted = true; pause(); } else { userMuted = false; play(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden){ if (playing){ pausedByLeave = true; pause(); } }
+  else if (pausedByLeave && !userMuted){ pausedByLeave = false; play(); }   // continues from the same second
+});
+addEventListener('pagehide', () => { savePos(); audio.pause(); if (synth) synth.ac.suspend(); });
+setInterval(() => { if (playing) savePos(); }, 3000);
 /* ---------- open invitation ---------- */
 $('#openBtn').addEventListener('click', () => {
   scrollTo(0, 0);
